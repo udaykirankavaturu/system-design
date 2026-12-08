@@ -41,7 +41,7 @@ flowchart LR
 %%{init: {'theme': 'forest'}}%%
 flowchart LR
     A[Client] -->|"get(1)"| B(Redis Node)
-    B(Redis Node) -->|"football"| A[Server]
+    B(Redis Node) -->|"football"| A[Client]
 ```
 
 ---
@@ -52,7 +52,7 @@ flowchart LR
 %%{init: {'theme': 'forest'}}%%
 flowchart LR
     C([Event: Key Added or Updated])
-    A[Server] -->|"put(1,'football')"| B(Redis Node)
+    A[Client] -->|"put(1,'football')"| B(Redis Node)
 
     style C fill:#cce5ff,stroke:#004085,stroke-width:2px,color:#000
 ```
@@ -61,8 +61,8 @@ flowchart LR
 %%{init: {'theme': 'forest'}}%%
 flowchart LR
     C([Event: Key Read])
-    A[Server] -->|"get(1)"| B(Redis Node)
-    B(Redis Node) -->|"football"| A[Server]
+    A[Client] -->|"get(1)"| B(Redis Node)
+    B(Redis Node) -->|"football"| A[Client]
 
     style C fill:#cce5ff,stroke:#004085,stroke-width:2px,color:#000
 ```
@@ -240,6 +240,26 @@ graph TD
 
 # Data replication and data consistency
 
+## Scenario 1 - All Nodes Healthy
+
+```mermaid
+%%{init: {'theme': 'forest'}}%%
+graph TD
+    subgraph Healthy["Scenario 1: All Nodes Healthy (Normal Replication)"]
+        direction LR
+        C1["Client"] -->|"Write (user_42)"| Coord1["Coordinator"]
+        Coord1 -->|"Primary write"| N1_A["Node A (Primary)"]
+        Coord1 -->|"Replica write"| N1_B["Node B (Replica 1)"]
+        Coord1 -->|"Replica write"| N1_C["Node C (Replica 2)"]
+        N1_A & N1_B & N1_C -.->|"ACK (Quorum W=2 met)"| Coord1
+        Coord1 -.->|"200 OK"| C1
+    end
+```
+
+---
+
+## Scenario 2 - Node is Down
+
 ```mermaid
 %%{init: {'theme': 'forest'}}%%
 graph TD
@@ -253,16 +273,6 @@ graph TD
         N2_A & N2_C & N2_D -.->|"ACK (Quorum W=2 met)"| Coord2
         Coord2 -.->|"200 OK (Still Available!)"| C2
         N2_D -.->|"Replays write when Node B recovers"| N2_B
-    end
-
-    subgraph Healthy["Scenario 1: All Nodes Healthy (Normal Replication)"]
-        direction LR
-        C1["Client"] -->|"Write (user_42)"| Coord1["Coordinator"]
-        Coord1 -->|"Primary write"| N1_A["Node A (Primary)"]
-        Coord1 -->|"Replica write"| N1_B["Node B (Replica 1)"]
-        Coord1 -->|"Replica write"| N1_C["Node C (Replica 2)"]
-        N1_A & N1_B & N1_C -.->|"ACK (Quorum W=2 met)"| Coord1
-        Coord1 -.->|"200 OK"| C1
     end
 ```
 
@@ -356,3 +366,20 @@ flowchart LR
     N1 ==>|"Local Read / Write"| Mem
     N1 -.->|"Cache Miss Lookup"| BF
 ```
+
+---
+
+# Key Architecture Decision Records (ADRs)
+
+| ADR                      | Decision                                            | Context & Alternatives Considered                                                                 | Trade-off / Consequence                                                                                                         |
+| :----------------------- | :-------------------------------------------------- | :------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------ |
+| **ADR-01: Partitioning** | **Consistent Hashing with Virtual Nodes**           | Replaces static modulo hashing (`hash(k) % N`), which reshuffles almost all keys on node changes. | Minimizes data movement to $K/N$ and balances heterogeneous nodes, at the cost of tracking vnode ring metadata across peers.    |
+| **ADR-02: Replication**  | **Leaderless Quorum ($W + R > N$) + Sloppy Quorum** | Single-leader replication introduces a write bottleneck and failover downtime during partitions.  | Guarantees high write availability via hinted handoff, but requires client/read-side conflict resolution during network splits. |
+
+---
+
+| ADR                             | Decision                                                       | Context & Alternatives Considered                                                                        | Trade-off / Consequence                                                                                                               |
+| :------------------------------ | :------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------ |
+| **ADR-03: Conflict Resolution** | **Vector Clocks over Last-Write-Wins (LWW)**                   | Wall-clock timestamps (`LWW`) suffer from NTP clock drift and silently drop concurrent updates.          | Preserves causal history and surfaces true siblings to clients, increasing metadata size per key and client merge complexity.         |
+| **ADR-04: Storage Engine**      | **LSM-Tree (Commit Log + Memtable + SSTables + Bloom Filter)** | Pure in-memory RAM is cost-prohibitive for big data; B-Trees suffer from random write I/O amplification. | Turns writes into fast sequential appends with durable WAL recovery; requires background compaction and Bloom filters for read speed. |
+| **ADR-05: Cluster Membership**  | **Decentralized Gossip + Merkle Tree Anti-Entropy**            | Centralized coordinators (e.g., ZooKeeper) add an external consensus dependency and split-brain risk.    | Eliminates single points of failure and syncs only divergent key ranges, with eventual ($O(\log N)$) convergence of membership state. |
