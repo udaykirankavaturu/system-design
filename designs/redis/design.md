@@ -278,29 +278,6 @@ graph TD
 
 ---
 
-# Data inconsistency handling
-
-```mermaid
-%%{init: {'theme': 'forest'}}%%
-graph LR
-    Start["<b>1. Initial Write</b><br/>Client writes data = 'v1'<br/>Handled by Node Sx<br/><b>D1: [Sx, 1]</b>"] --> Split
-
-    Split{"<b>2. Concurrent Writes (Network Partition / Race)</b><br/>Two clients update D1 simultaneously"}
-
-    Split -->|"Client 1 writes 'v2' on Sy"| D2["<b>D2: [Sx, 1], [Sy, 1]</b><br/><i>Ancestor: D1</i>"]
-    Split -->|"Client 2 writes 'v3' on Sz"| D3["<b>D3: [Sx, 1], [Sz, 1]</b><br/><i>Ancestor: D1</i>"]
-
-    D2 & D3 --> Read["<b>3. Later Read Request</b><br/>Client reads both D2 and D3 from replicas"]
-
-    Read --> Compare{"<b>4. Vector Clock Comparison</b><br/>Is every counter in one >= the other?"}
-
-    Compare -->|"No: Sy has 1 vs 0, Sz has 0 vs 1<br/>(Neither is an ancestor of the other)"| Conflict["<b>5. Conflict Detected!</b><br/>Siblings D2 & D3 returned to Client"]
-
-    Conflict --> Resolve["<b>6. Client-Side Resolution</b><br/>Client merges 'v2' + 'v3' -> 'v4'<br/>Writes back via Sx:<br/><b>D4: [Sx, 2], [Sy, 1], [Sz, 1]</b>"]
-```
-
----
-
 # Handling permanent failure
 
 ```mermaid
@@ -323,6 +300,29 @@ graph TD
     end
 
     Detection ==>|"Triggers rebalancing & background repair"| Sync
+```
+
+---
+
+# Data inconsistency handling
+
+```mermaid
+%%{init: {'theme': 'forest'}}%%
+graph LR
+    Start["<b>1. Initial Write</b><br/>Client writes data = 'v1'<br/>Handled by Node Sx<br/><b>D1: [Sx, 1]</b>"] --> Split
+
+    Split{"<b>2. Concurrent Writes (Network Partition / Race)</b><br/>Two clients update D1 simultaneously"}
+
+    Split -->|"Client 1 writes 'v2' on Sy"| D2["<b>D2: [Sx, 1], [Sy, 1]</b><br/><i>Ancestor: D1</i>"]
+    Split -->|"Client 2 writes 'v3' on Sz"| D3["<b>D3: [Sx, 1], [Sz, 1]</b><br/><i>Ancestor: D1</i>"]
+
+    D2 & D3 --> Read["<b>3. Later Read Request</b><br/>Client reads both D2 and D3 from replicas"]
+
+    Read --> Compare{"<b>4. Vector Clock Comparison</b><br/>Is every counter in one >= the other?"}
+
+    Compare -->|"No: Sy has 1 vs 0, Sz has 0 vs 1<br/>(Neither is an ancestor of the other)"| Conflict["<b>5. Conflict Detected!</b><br/>Siblings D2 & D3 returned to Client"]
+
+    Conflict --> Resolve["<b>6. Client-Side Resolution</b><br/>Client calculates 'v2' + 'v3' -> 'v4'<br/>Writes back via Sx:<br/><b>D4: [Sx, 2], [Sy, 1], [Sz, 1]</b>"]
 ```
 
 ---
